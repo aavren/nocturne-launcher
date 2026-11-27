@@ -1,8 +1,9 @@
 use gtk::glib::{self, ControlFlow};
 use gtk::prelude::*;
-use gtk::{gdk, gio, pango, ApplicationWindow, CssProvider, Entry, Label, ListBox, ListBoxRow};
 use gtk::{
-    Orientation, PolicyType, ScrolledWindow, SelectionMode, STYLE_PROVIDER_PRIORITY_APPLICATION,
+    gdk, gio, pango, ApplicationWindow, Button, CheckButton, CssProvider, Entry, Label, ListBox,
+    ListBoxRow, MenuButton, Orientation, PolicyType, ScrolledWindow, SelectionMode,
+    STYLE_PROVIDER_PRIORITY_APPLICATION,
 };
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -14,22 +15,109 @@ use std::process::Command;
 use std::rc::Rc;
 use std::time::Duration;
 
-const CSS: &str = r#"
-#launcher {
-    background-color: rgba(24, 28, 35, 0.98);
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: 10px;
+#[derive(Clone, Copy)]
+struct Theme {
+    id: &'static str,
+    title: &'static str,
+    bg: (u8, u8, u8),
+    surface: (u8, u8, u8),
+    text: (u8, u8, u8),
+    muted: (u8, u8, u8),
 }
-#search {
+
+const THEMES: &[Theme] = &[
+    Theme {
+        id: "matte",
+        title: "Matte",
+        bg: (10, 10, 11),
+        surface: (19, 19, 21),
+        text: (230, 230, 227),
+        muted: (138, 138, 135),
+    },
+    Theme {
+        id: "catppuccin",
+        title: "Catppuccin",
+        bg: (17, 17, 27),
+        surface: (30, 30, 46),
+        text: (205, 214, 244),
+        muted: (166, 173, 200),
+    },
+    Theme {
+        id: "tokyo",
+        title: "Tokyo Night",
+        bg: (22, 22, 30),
+        surface: (31, 35, 53),
+        text: (192, 202, 245),
+        muted: (154, 165, 206),
+    },
+    Theme {
+        id: "nord",
+        title: "Nord",
+        bg: (43, 48, 59),
+        surface: (53, 59, 71),
+        text: (230, 234, 240),
+        muted: (200, 207, 216),
+    },
+    Theme {
+        id: "gruvbox",
+        title: "Gruvbox",
+        bg: (29, 32, 33),
+        surface: (40, 40, 40),
+        text: (235, 219, 178),
+        muted: (168, 153, 132),
+    },
+    Theme {
+        id: "everforest",
+        title: "Everforest",
+        bg: (29, 34, 38),
+        surface: (39, 46, 51),
+        text: (211, 198, 170),
+        muted: (133, 146, 137),
+    },
+    Theme {
+        id: "rosepine",
+        title: "Rosé Pine",
+        bg: (25, 23, 36),
+        surface: (31, 29, 46),
+        text: (224, 222, 244),
+        muted: (156, 207, 216),
+    },
+];
+
+fn find_theme(id: &str) -> &'static Theme {
+    THEMES
+        .iter()
+        .find(|theme| theme.id == id)
+        .unwrap_or(&THEMES[0])
+}
+
+fn theme_css(theme: &Theme) -> String {
+    format!(
+        r#"
+#launcher {{
+    background-color: rgba({br}, {bg}, {bb}, 0.98);
+    border: 1px solid rgba({mr}, {mg}, {mb}, 0.14);
+    border-radius: 10px;
+}}
+#search {{
     background-color: transparent;
-    color: #E6EAF0;
+    color: rgb({tr}, {tg}, {tb});
     border: none;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    border-bottom: 1px solid rgba({mr}, {mg}, {mb}, 0.16);
     border-radius: 0;
     padding: 14px 16px;
     font-family: Inter;
     font-size: 15px;
-}
+}}
+#icon-button, #theme-button {{
+    background-color: transparent;
+    border: none;
+    color: rgba({mr}, {mg}, {mb}, 0.85);
+    padding: 4px 8px;
+}}
+#icon-button:hover, #theme-button:hover {{
+    color: rgb({tr}, {tg}, {tb});
+}}
 scrolledwindow,
 viewport,
 list,
@@ -37,27 +125,59 @@ row,
 #app-scroll,
 #app-list,
 .app-row,
-.app-row box {
+.app-row box {{
     background-color: transparent;
     border: none;
-}
-.app-row {
+}}
+.app-row {{
     border-radius: 8px;
     padding: 7px 10px;
     margin: 1px 6px;
-}
-.app-row.selected { background-color: rgba(255, 255, 255, 0.06); }
-.app-name {
-    color: #E6EAF0;
+}}
+.app-row.selected {{ background-color: rgba({tr}, {tg}, {tb}, 0.07); }}
+.app-name {{
+    color: rgb({tr}, {tg}, {tb});
     font-family: Inter;
     font-size: 13px;
-}
-.app-comment {
-    color: rgba(200, 207, 216, 0.5);
+}}
+.app-comment {{
+    color: rgba({mr}, {mg}, {mb}, 0.75);
     font-family: Inter;
     font-size: 11px;
+}}
+#theme-menu {{
+    background-color: rgba({sr}, {sg}, {sb}, 0.98);
+    border: 1px solid rgba({mr}, {mg}, {mb}, 0.16);
+    border-radius: 8px;
+    padding: 6px;
+}}
+#theme-title {{
+    color: rgba({mr}, {mg}, {mb}, 0.8);
+    font-family: Inter;
+    font-size: 10px;
+    padding: 4px 8px;
+}}
+.theme-item {{
+    color: rgb({tr}, {tg}, {tb});
+    font-family: Inter;
+    font-size: 12px;
+    padding: 5px 8px;
+}}
+"#,
+        br = theme.bg.0,
+        bg = theme.bg.1,
+        bb = theme.bg.2,
+        sr = theme.surface.0,
+        sg = theme.surface.1,
+        sb = theme.surface.2,
+        tr = theme.text.0,
+        tg = theme.text.1,
+        tb = theme.text.2,
+        mr = theme.muted.0,
+        mg = theme.muted.1,
+        mb = theme.muted.2,
+    )
 }
-"#;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
@@ -66,6 +186,7 @@ struct Config {
     max_results: usize,
     show_descriptions: bool,
     terminal: String,
+    theme: String,
 }
 
 impl Default for Config {
@@ -75,6 +196,7 @@ impl Default for Config {
             max_results: 30,
             show_descriptions: false,
             terminal: "kitty".into(),
+            theme: "matte".into(),
         }
     }
 }
@@ -86,14 +208,19 @@ impl Config {
             Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
             Err(_) => {
                 let config = Self::default();
-                if let Some(parent) = path.parent() {
-                    let _ = fs::create_dir_all(parent);
-                }
-                if let Ok(json) = serde_json::to_string_pretty(&config) {
-                    let _ = fs::write(path, json);
-                }
+                config.save();
                 config
             }
+        }
+    }
+
+    fn save(&self) {
+        let path = config_home().join("launcher.json");
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(self) {
+            let _ = fs::write(path, json);
         }
     }
 }
@@ -120,6 +247,10 @@ struct Launcher {
     list: ListBox,
     scroll: ScrolledWindow,
     debounce: u64,
+    query: String,
+    provider: CssProvider,
+    theme_checks: Vec<CheckButton>,
+    theme_sync: bool,
 }
 
 fn home() -> PathBuf {
@@ -130,8 +261,8 @@ fn home() -> PathBuf {
 
 fn config_home() -> PathBuf {
     env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".config"))
+        .map(|dir| PathBuf::from(dir).join("nocturne"))
+        .unwrap_or_else(|| home().join(".config").join("nocturne"))
 }
 
 fn desktop_dirs() -> Vec<PathBuf> {
@@ -519,9 +650,98 @@ fn launch_selected(state: &Rc<RefCell<Launcher>>) {
     state.borrow().window.close();
 }
 
+fn apply_theme(state: &Rc<RefCell<Launcher>>, id: &str) {
+    let theme = find_theme(id);
+    let mut launcher = state.borrow_mut();
+    launcher.config.theme = theme.id.to_string();
+    launcher.config.save();
+    launcher
+        .provider
+        .load_from_data(theme_css(theme).as_bytes())
+        .expect("valid launcher css");
+}
+
+fn sync_theme_checks(state: &Rc<RefCell<Launcher>>, id: &str) {
+    let mut launcher = state.borrow_mut();
+    launcher.theme_sync = true;
+    for check in &launcher.theme_checks {
+        check.set_active(check.widget_name().as_str() == id);
+    }
+    launcher.theme_sync = false;
+}
+
+fn cycle_theme(state: &Rc<RefCell<Launcher>>) {
+    let current = state.borrow().config.theme.clone();
+    let index = THEMES
+        .iter()
+        .position(|theme| theme.id == current)
+        .unwrap_or(0);
+    let next = THEMES[(index + 1) % THEMES.len()].id;
+    apply_theme(state, next);
+    sync_theme_checks(state, next);
+}
+
+fn refresh_apps(state: &Rc<RefCell<Launcher>>) {
+    let query = state.borrow().query.clone();
+    let apps = load_apps();
+    let usage = load_usage();
+    {
+        let mut launcher = state.borrow_mut();
+        launcher.apps = apps;
+        launcher.usage = usage;
+    }
+    render(state, &query);
+}
+
+fn build_theme_picker(state: &Rc<RefCell<Launcher>>, button: &MenuButton) {
+    let popover = gtk::Popover::new(Some(button));
+    popover.set_widget_name("theme-menu");
+    let menu = gtk::Box::new(Orientation::Vertical, 2);
+    menu.set_widget_name("theme-menu-inner");
+    let title = Label::new(Some("Theme"));
+    title.set_widget_name("theme-title");
+    title.set_xalign(0.0);
+    menu.pack_start(&title, false, false, 0);
+    for theme in THEMES {
+        let check = CheckButton::with_label(theme.title);
+        check.set_widget_name(theme.id);
+        check.set_active(state.borrow().config.theme == theme.id);
+        check.style_context().add_class("theme-item");
+        let picker_state = state.clone();
+        check.connect_toggled(move |button| {
+            let syncing = picker_state
+                .try_borrow()
+                .map(|launcher| launcher.theme_sync)
+                .unwrap_or(true);
+            if !button.is_active() || syncing {
+                return;
+            }
+            apply_theme(&picker_state, theme.id);
+        });
+        menu.pack_start(&check, false, false, 0);
+        state.borrow_mut().theme_checks.push(check);
+    }
+    menu.show_all();
+    popover.add(&menu);
+    button.set_popover(Some(&popover));
+}
+
 #[allow(non_upper_case_globals)]
 fn on_key(state: &Rc<RefCell<Launcher>>, event: &gdk::EventKey) -> glib::Propagation {
-    use gdk::keys::constants::{Down, End, Escape, Home, KP_Enter, Return, Up};
+    use gdk::keys::constants::{r, t, Down, End, Escape, Home, KP_Enter, Return, Up};
+    if event.state().contains(gdk::ModifierType::CONTROL_MASK) {
+        match event.keyval() {
+            r => {
+                refresh_apps(state);
+                return glib::Propagation::Stop;
+            }
+            t => {
+                cycle_theme(state);
+                return glib::Propagation::Stop;
+            }
+            _ => {}
+        }
+    }
     match event.keyval() {
         Up => {
             move_selection(state, -1);
@@ -643,9 +863,11 @@ fn render(state: &Rc<RefCell<Launcher>>, query: &str) {
 }
 
 fn build_ui(app: &gtk::Application) {
+    let config = Config::load();
+    let theme = find_theme(&config.theme);
     let provider = CssProvider::new();
     provider
-        .load_from_data(CSS.as_bytes())
+        .load_from_data(theme_css(theme).as_bytes())
         .expect("valid launcher css");
     if let Some(screen) = gdk::Screen::default() {
         gtk::StyleContext::add_provider_for_screen(
@@ -655,7 +877,6 @@ fn build_ui(app: &gtk::Application) {
         );
     }
 
-    let config = Config::load();
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_application_prefer_dark_theme(true);
         settings.set_gtk_icon_theme_name(Some(&config.icon_theme));
@@ -684,6 +905,21 @@ fn build_ui(app: &gtk::Application) {
     search.set_placeholder_text(Some("Search"));
     header.pack_start(&search, true, true, 0);
 
+    let refresh_button =
+        Button::from_icon_name(Some("view-refresh-symbolic"), gtk::IconSize::Button);
+    refresh_button.set_widget_name("icon-button");
+    refresh_button.set_tooltip_text(Some("Refresh applications"));
+    header.pack_start(&refresh_button, false, false, 0);
+
+    let theme_button = MenuButton::new();
+    theme_button.set_widget_name("theme-button");
+    theme_button.set_image(Some(&gtk::Image::from_icon_name(
+        Some("preferences-system-symbolic"),
+        gtk::IconSize::Button,
+    )));
+    theme_button.set_tooltip_text(Some("Theme"));
+    header.pack_start(&theme_button, false, false, 0);
+
     let list = ListBox::new();
     list.set_widget_name("app-list");
     list.set_selection_mode(SelectionMode::None);
@@ -708,6 +944,10 @@ fn build_ui(app: &gtk::Application) {
         list: list.clone(),
         scroll: scroll.clone(),
         debounce: 0,
+        query: String::new(),
+        provider,
+        theme_checks: Vec::new(),
+        theme_sync: false,
     }));
 
     let search_state = state.clone();
@@ -715,6 +955,7 @@ fn build_ui(app: &gtk::Application) {
         let query = entry.text().to_string();
         let generation = {
             let mut launcher = search_state.borrow_mut();
+            launcher.query = query.clone();
             launcher.debounce += 1;
             launcher.debounce
         };
@@ -731,6 +972,9 @@ fn build_ui(app: &gtk::Application) {
     window.connect_key_press_event(move |_, event| on_key(&key_state, event));
     let key_state = state.clone();
     search.connect_key_press_event(move |_, event| on_key(&key_state, event));
+    let refresh_state = state.clone();
+    refresh_button.connect_clicked(move |_| refresh_apps(&refresh_state));
+    build_theme_picker(&state, &theme_button);
 
     render(&state, "");
     window.show_all();
