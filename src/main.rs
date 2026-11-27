@@ -165,7 +165,7 @@ row,
 }}
 .app-row {{
     border-radius: 10px;
-    padding: 10px 12px;
+    padding: 8px 12px;
     margin: 1px 8px;
     border-left: 2px solid transparent;
 }}
@@ -173,8 +173,11 @@ row,
     background-color: rgba({tr}, {tg}, {tb}, 0.035);
 }}
 .app-row.selected {{
-    background-color: rgba({tr}, {tg}, {tb}, 0.085);
-    border-left-color: rgba({mr}, {mg}, {mb}, 0.5);
+    background-color: rgba({tr}, {tg}, {tb}, 0.09);
+    border-left-color: rgba({mr}, {mg}, {mb}, 0.55);
+    border-radius: 12px;
+    padding: 14px;
+    margin: 2px 8px;
 }}
 .app-icon {{
     background-color: rgba({sr}, {sg}, {sb}, 0.85);
@@ -182,11 +185,20 @@ row,
     border-radius: 8px;
     padding: 4px;
 }}
+.app-row.selected .app-icon {{
+    border-color: rgba({mr}, {mg}, {mb}, 0.24);
+    border-radius: 10px;
+    padding: 6px;
+}}
 .app-name {{
     color: rgb({tr}, {tg}, {tb});
     font-family: Inter;
     font-size: 14px;
     font-weight: 500;
+}}
+.app-row.selected .app-name {{
+    font-size: 16px;
+    font-weight: 600;
 }}
 .app-comment {{
     color: rgba({mr}, {mg}, {mb}, 0.78);
@@ -340,6 +352,7 @@ struct Launcher {
     provider: CssProvider,
     theme_rows: Vec<(Button, Label)>,
     theme_button: MenuButton,
+    app_rows: Vec<(ListBoxRow, gtk::Image)>,
 }
 
 fn home() -> PathBuf {
@@ -662,6 +675,10 @@ fn update_selection(state: &Rc<RefCell<Launcher>>) {
             row.style_context().remove_class("selected");
         }
     }
+    for (index, (_, image)) in launcher.app_rows.iter().enumerate() {
+        let size = if index == launcher.selected { 38 } else { 28 };
+        image.set_size_request(size, size);
+    }
     if let Some(row) = rows.get(launcher.selected) {
         let allocation = row.allocation();
         let adjustment = launcher.scroll.vadjustment();
@@ -792,6 +809,15 @@ fn refresh_apps(state: &Rc<RefCell<Launcher>>) {
 fn build_theme_picker(state: &Rc<RefCell<Launcher>>, button: &MenuButton) {
     let popover = gtk::Popover::new(Some(button));
     popover.set_widget_name("theme-menu");
+    let escape_state = state.clone();
+    popover.connect_key_press_event(move |_, event| {
+        if event.keyval() == gdk::keys::constants::Escape {
+            escape_state.borrow().window.close();
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
     let menu = gtk::Box::new(Orientation::Vertical, 4);
     menu.set_widget_name("theme-menu-inner");
     let eyebrow = Label::new(Some("APPEARANCE"));
@@ -913,6 +939,7 @@ fn render(state: &Rc<RefCell<Launcher>>, query: &str) {
         })
         .collect();
     launcher.selected = 0;
+    launcher.app_rows.clear();
     for child in launcher.list.children() {
         launcher.list.remove(&child);
     }
@@ -927,12 +954,12 @@ fn render(state: &Rc<RefCell<Launcher>>, query: &str) {
         launcher.list.add(&row);
     }
     let theme = gtk::IconTheme::default().expect("default icon theme");
+    let mut app_rows = Vec::new();
     for (index, (app, indices)) in launcher.filtered.iter().enumerate() {
         let row = ListBoxRow::new();
         row.style_context().add_class("app-row");
         let container = gtk::Box::new(Orientation::Horizontal, 12);
         let image = gtk::Image::from_pixbuf(load_icon(&theme, &app.icon).as_ref());
-        image.set_size_request(28, 28);
         let icon_box = gtk::Box::new(Orientation::Horizontal, 0);
         icon_box.style_context().add_class("app-icon");
         icon_box.pack_start(&image, false, false, 0);
@@ -953,6 +980,7 @@ fn render(state: &Rc<RefCell<Launcher>>, query: &str) {
         container.pack_start(&icon_box, false, false, 0);
         container.pack_start(&labels, true, true, 0);
         row.add(&container);
+        app_rows.push((row.clone(), image.clone()));
         let click_state = state.clone();
         row.connect_button_press_event(move |_, event| {
             if event.button() == 1 {
@@ -965,6 +993,7 @@ fn render(state: &Rc<RefCell<Launcher>>, query: &str) {
         });
         launcher.list.add(&row);
     }
+    launcher.app_rows = app_rows;
     launcher.list.show_all();
     drop(launcher);
     update_selection(state);
@@ -1059,6 +1088,7 @@ fn build_ui(app: &gtk::Application) {
         provider,
         theme_rows: Vec::new(),
         theme_button: theme_button.clone(),
+        app_rows: Vec::new(),
     }));
 
     let search_state = state.clone();
