@@ -30,9 +30,18 @@ const CSS: &str = r#"
     font-family: Inter;
     font-size: 15px;
 }
-#app-scroll { background-color: transparent; border: none; }
-.app-row {
+scrolledwindow,
+viewport,
+list,
+row,
+#app-scroll,
+#app-list,
+.app-row,
+.app-row box {
     background-color: transparent;
+    border: none;
+}
+.app-row {
     border-radius: 8px;
     padding: 7px 10px;
     margin: 1px 6px;
@@ -648,6 +657,7 @@ fn build_ui(app: &gtk::Application) {
 
     let config = Config::load();
     if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_application_prefer_dark_theme(true);
         settings.set_gtk_icon_theme_name(Some(&config.icon_theme));
     }
     let usage = load_usage();
