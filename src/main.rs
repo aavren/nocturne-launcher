@@ -1,4 +1,4 @@
-use gtk::glib::{self, ControlFlow, SourceId};
+use gtk::glib::{self, ControlFlow};
 use gtk::prelude::*;
 use gtk::{gdk, gio, pango, ApplicationWindow, CssProvider, Entry, Label, ListBox, ListBoxRow};
 use gtk::{
@@ -16,51 +16,37 @@ use std::time::Duration;
 
 const CSS: &str = r#"
 #launcher {
-    background-color: rgba(28, 32, 40, 0.97);
-    border: 1px solid rgba(77, 86, 101, 0.95);
-    border-radius: 18px;
-    box-shadow: 0 20px 70px rgba(0, 0, 0, 0.55);
+    background-color: rgba(24, 28, 35, 0.98);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 10px;
 }
 #search {
-    background-color: rgba(53, 59, 71, 0.88);
+    background-color: transparent;
     color: #E6EAF0;
-    border: 1px solid rgba(77, 86, 101, 0.95);
-    border-radius: 12px;
-    padding: 11px 14px;
+    border: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 0;
+    padding: 14px 16px;
     font-family: Inter;
-    font-size: 16px;
-}
-#search:focus { border-color: #9BB4C7; }
-#count, #hint {
-    color: rgba(200, 207, 216, 0.62);
-    font-family: Inter;
-    font-size: 11px;
+    font-size: 15px;
 }
 #app-scroll { background-color: transparent; border: none; }
 .app-row {
     background-color: transparent;
-    border-radius: 12px;
-    padding: 8px 10px;
-    margin: 2px 4px;
-    transition: background-color 120ms ease;
+    border-radius: 8px;
+    padding: 7px 10px;
+    margin: 1px 6px;
 }
-.app-row.selected { background-color: rgba(65, 73, 87, 0.96); }
+.app-row.selected { background-color: rgba(255, 255, 255, 0.06); }
 .app-name {
     color: #E6EAF0;
     font-family: Inter;
-    font-size: 14px;
-    font-weight: 600;
+    font-size: 13px;
 }
 .app-comment {
-    color: rgba(200, 207, 216, 0.68);
+    color: rgba(200, 207, 216, 0.5);
     font-family: Inter;
     font-size: 11px;
-}
-#keycap {
-    color: #9BB4C7;
-    font-family: Inter;
-    font-size: 11px;
-    font-weight: bold;
 }
 "#;
 
@@ -77,8 +63,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             icon_theme: "Adwaita".into(),
-            max_results: 40,
-            show_descriptions: true,
+            max_results: 30,
+            show_descriptions: false,
             terminal: "kitty".into(),
         }
     }
@@ -124,8 +110,7 @@ struct Launcher {
     window: ApplicationWindow,
     list: ListBox,
     scroll: ScrolledWindow,
-    count: Label,
-    debounce: Option<SourceId>,
+    debounce: u64,
 }
 
 fn home() -> PathBuf {
@@ -377,7 +362,7 @@ fn name_markup(name: &str, indices: &[usize]) -> String {
 }
 
 fn load_icon(theme: &gtk::IconTheme, name: &str) -> Option<gtk::gdk_pixbuf::Pixbuf> {
-    let size = 40;
+    let size = 32;
     let candidates = [
         name.to_string(),
         format!("/usr/share/pixmaps/{}.png", name),
@@ -609,11 +594,11 @@ fn render(state: &Rc<RefCell<Launcher>>, query: &str) {
     for (index, (app, indices)) in launcher.filtered.iter().enumerate() {
         let row = ListBoxRow::new();
         row.style_context().add_class("app-row");
-        let container = gtk::Box::new(Orientation::Horizontal, 12);
-        container.set_margin_top(5);
-        container.set_margin_bottom(5);
+        let container = gtk::Box::new(Orientation::Horizontal, 10);
+        container.set_margin_top(3);
+        container.set_margin_bottom(3);
         let image = gtk::Image::from_pixbuf(load_icon(&theme, &app.icon).as_ref());
-        image.set_size_request(40, 40);
+        image.set_size_request(32, 32);
         let labels = gtk::Box::new(Orientation::Vertical, 2);
         let name = Label::new(None);
         name.set_widget_name("app-name");
@@ -644,22 +629,8 @@ fn render(state: &Rc<RefCell<Launcher>>, query: &str) {
         launcher.list.add(&row);
     }
     launcher.list.show_all();
-    launcher
-        .count
-        .set_label(&format!("{} apps", launcher.filtered.len()));
     drop(launcher);
     update_selection(state);
-}
-
-fn hint(key: &str, label: &str) -> gtk::Box {
-    let box_widget = gtk::Box::new(Orientation::Horizontal, 6);
-    let key_label = Label::new(Some(key));
-    key_label.set_widget_name("keycap");
-    let text_label = Label::new(Some(label));
-    text_label.set_widget_name("hint");
-    box_widget.pack_start(&key_label, false, false, 0);
-    box_widget.pack_start(&text_label, false, false, 0);
-    box_widget
 }
 
 fn build_ui(app: &gtk::Application) {
@@ -686,31 +657,22 @@ fn build_ui(app: &gtk::Application) {
     window.set_title("nocturne launcher");
     window.set_widget_name("launcher");
     window.set_decorated(false);
-    window.set_default_size(760, 560);
+    window.set_default_size(640, 460);
     window.set_position(gtk::WindowPosition::Center);
     window.set_keep_above(true);
     window.set_skip_taskbar_hint(true);
     window.set_skip_pager_hint(true);
     window.set_type_hint(gdk::WindowTypeHint::Dialog);
 
-    let header = gtk::Box::new(Orientation::Horizontal, 14);
-    header.set_margin_top(18);
-    header.set_margin_start(18);
-    header.set_margin_end(18);
-    header.set_margin_bottom(14);
+    let header = gtk::Box::new(Orientation::Horizontal, 0);
+    header.set_margin_top(6);
+    header.set_margin_start(6);
+    header.set_margin_end(6);
     let search = Entry::new();
     search.set_widget_name("search");
     search.set_hexpand(true);
-    search.set_placeholder_text(Some("Search applications"));
-    search.set_icon_from_icon_name(
-        gtk::EntryIconPosition::Primary,
-        Some("system-search-symbolic"),
-    );
-    let count = Label::new(None);
-    count.set_widget_name("count");
-    count.set_valign(gtk::Align::Center);
+    search.set_placeholder_text(Some("Search"));
     header.pack_start(&search, true, true, 0);
-    header.pack_end(&count, false, false, 0);
 
     let list = ListBox::new();
     list.set_widget_name("app-list");
@@ -721,18 +683,9 @@ fn build_ui(app: &gtk::Application) {
     scroll.set_vexpand(true);
     scroll.add(&list);
 
-    let footer = gtk::Box::new(Orientation::Horizontal, 18);
-    footer.set_margin_top(12);
-    footer.set_margin_bottom(14);
-    footer.set_margin_start(22);
-    footer.pack_start(&hint("↑ ↓", "navigate"), false, false, 0);
-    footer.pack_start(&hint("↵", "launch"), false, false, 0);
-    footer.pack_start(&hint("esc", "close"), false, false, 0);
-
     let layout = gtk::Box::new(Orientation::Vertical, 0);
     layout.pack_start(&header, false, false, 0);
     layout.pack_start(&scroll, true, true, 0);
-    layout.pack_start(&footer, false, false, 0);
     window.add(&layout);
 
     let state = Rc::new(RefCell::new(Launcher {
@@ -744,22 +697,24 @@ fn build_ui(app: &gtk::Application) {
         window: window.clone(),
         list: list.clone(),
         scroll: scroll.clone(),
-        count,
-        debounce: None,
+        debounce: 0,
     }));
 
     let search_state = state.clone();
     search.connect_changed(move |entry| {
         let query = entry.text().to_string();
-        if let Some(source) = search_state.borrow_mut().debounce.take() {
-            source.remove();
-        }
-        let render_state = search_state.clone();
-        let source = glib::timeout_add_local(Duration::from_millis(45), move || {
-            render(&render_state, &query);
+        let generation = {
+            let mut launcher = search_state.borrow_mut();
+            launcher.debounce += 1;
+            launcher.debounce
+        };
+        let timeout_state = search_state.clone();
+        glib::timeout_add_local(Duration::from_millis(45), move || {
+            if timeout_state.borrow().debounce == generation {
+                render(&timeout_state, &query);
+            }
             ControlFlow::Break
         });
-        search_state.borrow_mut().debounce = Some(source);
     });
 
     let key_state = state.clone();
