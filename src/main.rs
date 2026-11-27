@@ -1,8 +1,8 @@
 use gtk::glib::{self, ControlFlow};
 use gtk::prelude::*;
 use gtk::{
-    gdk, gio, pango, ApplicationWindow, Button, CheckButton, CssProvider, Entry, Label, ListBox,
-    ListBoxRow, MenuButton, Orientation, PolicyType, ScrolledWindow, SelectionMode,
+    gdk, gio, pango, ApplicationWindow, Button, CssProvider, Entry, EntryIconPosition, Label,
+    ListBox, ListBoxRow, MenuButton, Orientation, PolicyType, ScrolledWindow, SelectionMode,
     STYLE_PROVIDER_PRIORITY_APPLICATION,
 };
 use serde::{Deserialize, Serialize};
@@ -92,31 +92,62 @@ fn find_theme(id: &str) -> &'static Theme {
 }
 
 fn theme_css(theme: &Theme) -> String {
+    let swatches = THEMES
+        .iter()
+        .map(|item| {
+            format!(
+                "#theme-swatch-{} {{ background-color: rgb({}, {}, {}); border: 1px solid rgba({}, {}, {}, 0.5); }}",
+                item.id, item.bg.0, item.bg.1, item.bg.2, item.muted.0, item.muted.1, item.muted.2,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     format!(
         r#"
 #launcher {{
-    background-color: rgba({br}, {bg}, {bb}, 0.98);
-    border: 1px solid rgba({mr}, {mg}, {mb}, 0.14);
-    border-radius: 10px;
+    background-color: rgba({br}, {bg}, {bb}, 0.985);
+    border: 1px solid rgba({mr}, {mg}, {mb}, 0.16);
+    border-radius: 14px;
 }}
 #search {{
-    background-color: transparent;
+    background-color: rgba({sr}, {sg}, {sb}, 0.72);
     color: rgb({tr}, {tg}, {tb});
-    border: none;
-    border-bottom: 1px solid rgba({mr}, {mg}, {mb}, 0.16);
-    border-radius: 0;
-    padding: 14px 16px;
+    border: 1px solid rgba({mr}, {mg}, {mb}, 0.14);
+    border-radius: 10px;
+    padding: 10px 14px;
     font-family: Inter;
-    font-size: 15px;
+    font-size: 14px;
+}}
+#search:focus {{
+    background-color: rgba({sr}, {sg}, {sb}, 0.95);
+    border-color: rgba({mr}, {mg}, {mb}, 0.38);
+}}
+#search placeholder {{
+    color: rgba({mr}, {mg}, {mb}, 0.7);
+    font-style: normal;
 }}
 #icon-button, #theme-button {{
-    background-color: transparent;
-    border: none;
-    color: rgba({mr}, {mg}, {mb}, 0.85);
-    padding: 4px 8px;
+    min-width: 36px;
+    min-height: 36px;
+    background-color: rgba({sr}, {sg}, {sb}, 0.72);
+    border: 1px solid rgba({mr}, {mg}, {mb}, 0.14);
+    border-radius: 10px;
+    color: rgba({mr}, {mg}, {mb}, 0.9);
+    padding: 0 8px;
+}}
+#theme-button {{
+    padding: 0 12px;
+    font-family: Inter;
+    font-size: 12px;
 }}
 #icon-button:hover, #theme-button:hover {{
+    background-color: rgba({tr}, {tg}, {tb}, 0.08);
+    border-color: rgba({mr}, {mg}, {mb}, 0.28);
     color: rgb({tr}, {tg}, {tb});
+}}
+#header-divider {{
+    background-color: rgba({mr}, {mg}, {mb}, 0.14);
+    min-height: 1px;
 }}
 scrolledwindow,
 viewport,
@@ -129,40 +160,97 @@ row,
     background-color: transparent;
     border: none;
 }}
-.app-row {{
-    border-radius: 8px;
-    padding: 7px 10px;
-    margin: 1px 6px;
+#app-scroll {{
+    margin: 6px 4px 8px;
 }}
-.app-row.selected {{ background-color: rgba({tr}, {tg}, {tb}, 0.07); }}
+.app-row {{
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin: 1px 8px;
+    border-left: 2px solid transparent;
+}}
+.app-row:hover {{
+    background-color: rgba({tr}, {tg}, {tb}, 0.035);
+}}
+.app-row.selected {{
+    background-color: rgba({tr}, {tg}, {tb}, 0.085);
+    border-left-color: rgba({mr}, {mg}, {mb}, 0.5);
+}}
+.app-icon {{
+    background-color: rgba({sr}, {sg}, {sb}, 0.85);
+    border: 1px solid rgba({mr}, {mg}, {mb}, 0.1);
+    border-radius: 8px;
+    padding: 4px;
+}}
 .app-name {{
     color: rgb({tr}, {tg}, {tb});
     font-family: Inter;
-    font-size: 13px;
+    font-size: 14px;
+    font-weight: 500;
 }}
 .app-comment {{
-    color: rgba({mr}, {mg}, {mb}, 0.75);
+    color: rgba({mr}, {mg}, {mb}, 0.78);
     font-family: Inter;
     font-size: 11px;
 }}
-#theme-menu {{
-    background-color: rgba({sr}, {sg}, {sb}, 0.98);
-    border: 1px solid rgba({mr}, {mg}, {mb}, 0.16);
-    border-radius: 8px;
-    padding: 6px;
-}}
-#theme-title {{
+#empty-state {{
     color: rgba({mr}, {mg}, {mb}, 0.8);
     font-family: Inter;
-    font-size: 10px;
-    padding: 4px 8px;
+    font-size: 12px;
 }}
-.theme-item {{
+#theme-menu {{
+    background-color: rgba({sr}, {sg}, {sb}, 0.99);
+    border: 1px solid rgba({mr}, {mg}, {mb}, 0.2);
+    border-radius: 12px;
+}}
+#theme-menu-inner {{
+    padding: 10px;
+}}
+.theme-eyebrow {{
+    color: rgba({mr}, {mg}, {mb}, 0.75);
+    font-family: Inter;
+    font-size: 10px;
+    font-weight: 700;
+}}
+.theme-row {{
+    background-color: transparent;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 10px;
+    color: rgb({tr}, {tg}, {tb});
+}}
+.theme-row:hover {{
+    background-color: rgba({tr}, {tg}, {tb}, 0.05);
+}}
+.theme-row.active {{
+    background-color: rgba({tr}, {tg}, {tb}, 0.09);
+}}
+.theme-swatch {{
+    min-width: 14px;
+    min-height: 14px;
+    border-radius: 4px;
+}}
+.theme-name {{
     color: rgb({tr}, {tg}, {tb});
     font-family: Inter;
     font-size: 12px;
-    padding: 5px 8px;
 }}
+.theme-check {{
+    color: rgb({tr}, {tg}, {tb});
+    font-size: 12px;
+    min-width: 12px;
+}}
+.theme-hint {{
+    color: rgba({mr}, {mg}, {mb}, 0.6);
+    font-family: Inter;
+    font-size: 10px;
+}}
+scrollbar slider {{
+    background-color: rgba({mr}, {mg}, {mb}, 0.22);
+    border-radius: 4px;
+    min-width: 4px;
+}}
+{swatches}
 "#,
         br = theme.bg.0,
         bg = theme.bg.1,
@@ -176,6 +264,7 @@ row,
         mr = theme.muted.0,
         mg = theme.muted.1,
         mb = theme.muted.2,
+        swatches = swatches,
     )
 }
 
@@ -249,8 +338,8 @@ struct Launcher {
     debounce: u64,
     query: String,
     provider: CssProvider,
-    theme_checks: Vec<CheckButton>,
-    theme_sync: bool,
+    theme_rows: Vec<(Button, Label)>,
+    theme_button: MenuButton,
 }
 
 fn home() -> PathBuf {
@@ -652,22 +741,30 @@ fn launch_selected(state: &Rc<RefCell<Launcher>>) {
 
 fn apply_theme(state: &Rc<RefCell<Launcher>>, id: &str) {
     let theme = find_theme(id);
-    let mut launcher = state.borrow_mut();
-    launcher.config.theme = theme.id.to_string();
-    launcher.config.save();
-    launcher
-        .provider
-        .load_from_data(theme_css(theme).as_bytes())
-        .expect("valid launcher css");
+    {
+        let mut launcher = state.borrow_mut();
+        launcher.config.theme = theme.id.to_string();
+        launcher.config.save();
+        launcher
+            .provider
+            .load_from_data(theme_css(theme).as_bytes())
+            .expect("valid launcher css");
+    }
+    sync_theme_rows(state, theme.id);
 }
 
-fn sync_theme_checks(state: &Rc<RefCell<Launcher>>, id: &str) {
-    let mut launcher = state.borrow_mut();
-    launcher.theme_sync = true;
-    for check in &launcher.theme_checks {
-        check.set_active(check.widget_name().as_str() == id);
+fn sync_theme_rows(state: &Rc<RefCell<Launcher>>, id: &str) {
+    let launcher = state.borrow();
+    for (row, mark) in &launcher.theme_rows {
+        if row.widget_name().as_str() == id {
+            row.style_context().add_class("active");
+            mark.set_label("✓");
+        } else {
+            row.style_context().remove_class("active");
+            mark.set_label("");
+        }
     }
-    launcher.theme_sync = false;
+    launcher.theme_button.set_label(find_theme(id).title);
 }
 
 fn cycle_theme(state: &Rc<RefCell<Launcher>>) {
@@ -678,7 +775,6 @@ fn cycle_theme(state: &Rc<RefCell<Launcher>>) {
         .unwrap_or(0);
     let next = THEMES[(index + 1) % THEMES.len()].id;
     apply_theme(state, next);
-    sync_theme_checks(state, next);
 }
 
 fn refresh_apps(state: &Rc<RefCell<Launcher>>) {
@@ -696,34 +792,45 @@ fn refresh_apps(state: &Rc<RefCell<Launcher>>) {
 fn build_theme_picker(state: &Rc<RefCell<Launcher>>, button: &MenuButton) {
     let popover = gtk::Popover::new(Some(button));
     popover.set_widget_name("theme-menu");
-    let menu = gtk::Box::new(Orientation::Vertical, 2);
+    let menu = gtk::Box::new(Orientation::Vertical, 4);
     menu.set_widget_name("theme-menu-inner");
-    let title = Label::new(Some("Theme"));
-    title.set_widget_name("theme-title");
-    title.set_xalign(0.0);
-    menu.pack_start(&title, false, false, 0);
+    let eyebrow = Label::new(Some("APPEARANCE"));
+    eyebrow.set_xalign(0.0);
+    eyebrow.style_context().add_class("theme-eyebrow");
+    menu.pack_start(&eyebrow, false, false, 0);
     for theme in THEMES {
-        let check = CheckButton::with_label(theme.title);
-        check.set_widget_name(theme.id);
-        check.set_active(state.borrow().config.theme == theme.id);
-        check.style_context().add_class("theme-item");
-        let picker_state = state.clone();
-        check.connect_toggled(move |button| {
-            let syncing = picker_state
-                .try_borrow()
-                .map(|launcher| launcher.theme_sync)
-                .unwrap_or(true);
-            if !button.is_active() || syncing {
-                return;
-            }
-            apply_theme(&picker_state, theme.id);
-        });
-        menu.pack_start(&check, false, false, 0);
-        state.borrow_mut().theme_checks.push(check);
+        let row = Button::new();
+        row.set_widget_name(theme.id);
+        row.style_context().add_class("theme-row");
+        let inner = gtk::Box::new(Orientation::Horizontal, 10);
+        let swatch = Label::new(None);
+        swatch.set_widget_name(&format!("theme-swatch-{}", theme.id));
+        swatch.style_context().add_class("theme-swatch");
+        swatch.set_size_request(14, 14);
+        let name = Label::new(Some(theme.title));
+        name.set_xalign(0.0);
+        name.set_hexpand(true);
+        name.style_context().add_class("theme-name");
+        let mark = Label::new(Some(""));
+        mark.style_context().add_class("theme-check");
+        inner.pack_start(&swatch, false, false, 0);
+        inner.pack_start(&name, true, true, 0);
+        inner.pack_start(&mark, false, false, 0);
+        row.add(&inner);
+        let row_state = state.clone();
+        row.connect_clicked(move |_| apply_theme(&row_state, theme.id));
+        menu.pack_start(&row, false, false, 0);
+        state.borrow_mut().theme_rows.push((row, mark.clone()));
     }
+    let hint = Label::new(Some("Ctrl+T cycle  ·  Ctrl+R refresh"));
+    hint.set_xalign(0.0);
+    hint.style_context().add_class("theme-hint");
+    menu.pack_start(&hint, false, false, 0);
     menu.show_all();
     popover.add(&menu);
     button.set_popover(Some(&popover));
+    let current = state.borrow().config.theme.clone();
+    sync_theme_rows(state, &current);
 }
 
 #[allow(non_upper_case_globals)]
@@ -813,7 +920,7 @@ fn render(state: &Rc<RefCell<Launcher>>, query: &str) {
         let row = ListBoxRow::new();
         row.style_context().add_class("app-row");
         let label = Label::new(Some("No matching applications"));
-        label.style_context().add_class("app-comment");
+        label.set_widget_name("empty-state");
         label.set_margin_top(18);
         label.set_margin_bottom(18);
         row.add(&label);
@@ -823,11 +930,12 @@ fn render(state: &Rc<RefCell<Launcher>>, query: &str) {
     for (index, (app, indices)) in launcher.filtered.iter().enumerate() {
         let row = ListBoxRow::new();
         row.style_context().add_class("app-row");
-        let container = gtk::Box::new(Orientation::Horizontal, 10);
-        container.set_margin_top(3);
-        container.set_margin_bottom(3);
+        let container = gtk::Box::new(Orientation::Horizontal, 12);
         let image = gtk::Image::from_pixbuf(load_icon(&theme, &app.icon).as_ref());
-        image.set_size_request(32, 32);
+        image.set_size_request(28, 28);
+        let icon_box = gtk::Box::new(Orientation::Horizontal, 0);
+        icon_box.style_context().add_class("app-icon");
+        icon_box.pack_start(&image, false, false, 0);
         let labels = gtk::Box::new(Orientation::Vertical, 2);
         let name = Label::new(None);
         name.set_widget_name("app-name");
@@ -842,7 +950,7 @@ fn render(state: &Rc<RefCell<Launcher>>, query: &str) {
             comment.set_ellipsize(pango::EllipsizeMode::End);
             labels.pack_start(&comment, false, false, 0);
         }
-        container.pack_start(&image, false, false, 0);
+        container.pack_start(&icon_box, false, false, 0);
         container.pack_start(&labels, true, true, 0);
         row.add(&container);
         let click_state = state.clone();
@@ -888,36 +996,36 @@ fn build_ui(app: &gtk::Application) {
     window.set_title("nocturne launcher");
     window.set_widget_name("launcher");
     window.set_decorated(false);
-    window.set_default_size(640, 460);
+    window.set_default_size(640, 480);
     window.set_position(gtk::WindowPosition::Center);
     window.set_keep_above(true);
     window.set_skip_taskbar_hint(true);
     window.set_skip_pager_hint(true);
     window.set_type_hint(gdk::WindowTypeHint::Dialog);
+    window.set_opacity(0.0);
 
-    let header = gtk::Box::new(Orientation::Horizontal, 0);
-    header.set_margin_top(6);
-    header.set_margin_start(6);
-    header.set_margin_end(6);
+    let header = gtk::Box::new(Orientation::Horizontal, 8);
+    header.set_margin_top(12);
+    header.set_margin_start(12);
+    header.set_margin_end(12);
+    header.set_margin_bottom(8);
     let search = Entry::new();
     search.set_widget_name("search");
     search.set_hexpand(true);
-    search.set_placeholder_text(Some("Search"));
+    search.set_placeholder_text(Some("Search applications"));
+    search.set_icon_from_icon_name(EntryIconPosition::Primary, Some("system-search-symbolic"));
     header.pack_start(&search, true, true, 0);
 
     let refresh_button =
         Button::from_icon_name(Some("view-refresh-symbolic"), gtk::IconSize::Button);
     refresh_button.set_widget_name("icon-button");
-    refresh_button.set_tooltip_text(Some("Refresh applications"));
+    refresh_button.set_tooltip_text(Some("Refresh applications (Ctrl+R)"));
     header.pack_start(&refresh_button, false, false, 0);
 
     let theme_button = MenuButton::new();
     theme_button.set_widget_name("theme-button");
-    theme_button.set_image(Some(&gtk::Image::from_icon_name(
-        Some("preferences-system-symbolic"),
-        gtk::IconSize::Button,
-    )));
-    theme_button.set_tooltip_text(Some("Theme"));
+    theme_button.set_label(find_theme(&config.theme).title);
+    theme_button.set_tooltip_text(Some("Theme (Ctrl+T)"));
     header.pack_start(&theme_button, false, false, 0);
 
     let list = ListBox::new();
@@ -929,8 +1037,11 @@ fn build_ui(app: &gtk::Application) {
     scroll.set_vexpand(true);
     scroll.add(&list);
 
+    let divider = gtk::Separator::new(Orientation::Horizontal);
+    divider.set_widget_name("header-divider");
     let layout = gtk::Box::new(Orientation::Vertical, 0);
     layout.pack_start(&header, false, false, 0);
+    layout.pack_start(&divider, false, false, 0);
     layout.pack_start(&scroll, true, true, 0);
     window.add(&layout);
 
@@ -946,8 +1057,8 @@ fn build_ui(app: &gtk::Application) {
         debounce: 0,
         query: String::new(),
         provider,
-        theme_checks: Vec::new(),
-        theme_sync: false,
+        theme_rows: Vec::new(),
+        theme_button: theme_button.clone(),
     }));
 
     let search_state = state.clone();
