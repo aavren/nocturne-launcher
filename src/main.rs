@@ -2,7 +2,7 @@ use gtk::glib::{self, ControlFlow};
 use gtk::prelude::*;
 use gtk::{
     gdk, gio, pango, ApplicationWindow, Button, CssProvider, Entry, Label, ListBox, ListBoxRow,
-    MenuButton, Orientation, PolicyType, ScrolledWindow, SelectionMode,
+    MenuButton, Orientation, Overlay, PolicyType, ScrolledWindow, SelectionMode,
     STYLE_PROVIDER_PRIORITY_APPLICATION,
 };
 use serde::{Deserialize, Serialize};
@@ -107,24 +107,29 @@ fn theme_css(theme: &Theme) -> String {
 #launcher {{
     background-color: rgba({br}, {bg}, {bb}, 0.985);
     border: 1px solid rgba({mr}, {mg}, {mb}, 0.16);
-    border-radius: 14px;
+    border-radius: 12px;
 }}
 #search {{
     background-color: transparent;
     color: rgb({tr}, {tg}, {tb});
     border: none;
     border-radius: 0;
-    padding: 6px 0 12px 0;
+    padding: 0;
     font-family: Inter;
-    font-size: 17px;
+    font-size: 16px;
+    outline: none;
+    box-shadow: none;
 }}
 #search:focus {{
     background-color: transparent;
     border: none;
+    outline: none;
+    box-shadow: none;
 }}
-#search placeholder {{
+#search-placeholder {{
     color: rgba({mr}, {mg}, {mb}, 0.72);
-    font-style: normal;
+    font-family: Inter;
+    font-size: 16px;
 }}
 #icon-button, #theme-button {{
     min-width: 30px;
@@ -144,6 +149,10 @@ fn theme_css(theme: &Theme) -> String {
     background-color: rgba({tr}, {tg}, {tb}, 0.07);
     color: rgb({tr}, {tg}, {tb});
 }}
+#icon-button:focus, #theme-button:focus, .theme-row:focus {{
+    outline: none;
+    box-shadow: none;
+}}
 #header-divider {{
     background-color: rgba({mr}, {mg}, {mb}, 0.12);
     min-height: 1px;
@@ -160,12 +169,12 @@ row,
     border: none;
 }}
 #app-scroll {{
-    margin: 2px 0 0 0;
+    margin: 4px 0 0 0;
 }}
 .section-row {{
     background-color: transparent;
     border: none;
-    padding: 12px 18px 6px 18px;
+    padding: 14px 24px 6px 24px;
 }}
 .section-label {{
     color: rgba({mr}, {mg}, {mb}, 0.72);
@@ -176,7 +185,7 @@ row,
 .app-row {{
     border-radius: 8px;
     padding: 8px 12px;
-    margin: 1px 10px;
+    margin: 1px 12px;
     border: none;
 }}
 .app-row:hover {{
@@ -209,7 +218,7 @@ row,
 #footer {{
     background-color: rgba({sr}, {sg}, {sb}, 0.3);
     border-top: 1px solid rgba({mr}, {mg}, {mb}, 0.12);
-    padding: 8px 18px;
+    padding: 0 24px;
 }}
 #footer-time {{
     color: rgba({mr}, {mg}, {mb}, 0.8);
@@ -347,6 +356,7 @@ struct AppEntry {
     desktop_id: String,
     keywords: String,
     terminal: bool,
+    kind: String,
 }
 
 struct Launcher {
@@ -392,6 +402,110 @@ fn desktop_dirs() -> Vec<PathBuf> {
         PathBuf::from("/usr/local/share/applications"),
         PathBuf::from("/usr/share/applications"),
     ]
+}
+
+fn flatpak_roots() -> Vec<PathBuf> {
+    vec![
+        PathBuf::from("/var/lib/flatpak/app"),
+        home().join(".local/share/flatpak/app"),
+    ]
+}
+
+fn flatpak_desktop_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    for root in flatpak_roots() {
+        let Ok(app_dirs) = fs::read_dir(&root) else {
+            continue;
+        };
+        for app_dir in app_dirs.filter_map(|entry| entry.ok()) {
+            let app_dir = app_dir.path();
+            if !app_dir.is_dir() {
+                continue;
+            }
+            let Some(app_id) = app_dir.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if app_id.is_empty() {
+                continue;
+            }
+            let Ok(arch_dirs) = fs::read_dir(&app_dir) else {
+                continue;
+            };
+            for arch_dir in arch_dirs.filter_map(|entry| entry.ok()) {
+                let arch_dir = arch_dir.path();
+                if !arch_dir.is_dir() {
+                    continue;
+                }
+                let Ok(branch_dirs) = fs::read_dir(&arch_dir) else {
+                    continue;
+                };
+                for branch_dir in branch_dirs.filter_map(|entry| entry.ok()) {
+                    let branch_dir = branch_dir.path();
+                    if !branch_dir.is_dir() {
+                        continue;
+                    }
+                    let desktop = branch_dir
+                        .join("active/export/share/applications")
+                        .join(format!("{app_id}.desktop"));
+                    if desktop.is_file() {
+                        paths.push(desktop);
+                    }
+                }
+            }
+        }
+    }
+    paths
+}
+
+fn load_flatpak_apps() -> Vec<AppEntry> {
+    let mut apps = Vec::new();
+    for path in flatpak_desktop_paths() {
+        let Some(values) = parse_desktop(&path) else {
+            continue;
+        };
+        if values.get("Type").map(String::as_str) != Some("Application") {
+            continue;
+        }
+        if is_true(values.get("NoDisplay")) || is_true(values.get("Hidden")) {
+            continue;
+        }
+        let command = values.get("Exec").cloned().unwrap_or_default();
+        if command.trim().is_empty() {
+            continue;
+        }
+        let name = localized(&values, "Name");
+        if name.is_empty() {
+            continue;
+        }
+        let comment = {
+            let value = localized(&values, "Comment");
+            if value.is_empty() {
+                localized(&values, "GenericName")
+            } else {
+                value
+            }
+        };
+        apps.push(AppEntry {
+            name,
+            comment,
+            command,
+            icon: values.get("Icon").cloned().unwrap_or_default(),
+            path: path.to_string_lossy().to_string(),
+            desktop_id: path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default(),
+            keywords: format!(
+                "{} {}",
+                values.get("Keywords").cloned().unwrap_or_default(),
+                values.get("Categories").cloned().unwrap_or_default()
+            )
+            .replace(';', " "),
+            terminal: is_true(values.get("Terminal")),
+            kind: "Flatpak".into(),
+        });
+    }
+    apps
 }
 
 fn is_true(value: Option<&String>) -> bool {
@@ -523,7 +637,14 @@ fn load_apps() -> Vec<AppEntry> {
                 )
                 .replace(';', " "),
                 terminal: is_true(values.get("Terminal")),
+                kind: String::new(),
             });
+        }
+    }
+    for app in load_flatpak_apps() {
+        let identity = (app.name.to_lowercase(), app.command.clone());
+        if seen.insert(identity) {
+            apps.push(app);
         }
     }
     apps
@@ -623,9 +744,37 @@ fn name_markup(name: &str, indices: &[usize]) -> String {
 }
 
 fn fit_icon(pixbuf: gtk::gdk_pixbuf::Pixbuf, size: i32) -> gtk::gdk_pixbuf::Pixbuf {
-    pixbuf
-        .scale_simple(size, size, gtk::gdk_pixbuf::InterpType::Bilinear)
-        .unwrap_or(pixbuf)
+    let width = pixbuf.width();
+    let height = pixbuf.height();
+    if width <= 0 || height <= 0 {
+        return pixbuf;
+    }
+    let scale = (size as f64 / width as f64).min(size as f64 / height as f64);
+    let scaled_width = ((width as f64 * scale).round() as i32).max(1);
+    let scaled_height = ((height as f64 * scale).round() as i32).max(1);
+    let Some(scaled) = pixbuf.scale_simple(
+        scaled_width,
+        scaled_height,
+        gtk::gdk_pixbuf::InterpType::Bilinear,
+    ) else {
+        return pixbuf;
+    };
+    let Some(canvas) =
+        gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, true, 8, size, size)
+    else {
+        return scaled;
+    };
+    canvas.fill(0);
+    scaled.copy_area(
+        0,
+        0,
+        scaled_width,
+        scaled_height,
+        &canvas,
+        (size - scaled_width) / 2,
+        (size - scaled_height) / 2,
+    );
+    canvas
 }
 
 fn load_icon(theme: &gtk::IconTheme, name: &str) -> Option<gtk::gdk_pixbuf::Pixbuf> {
@@ -836,13 +985,33 @@ fn close_on_escape(state: &Rc<RefCell<Launcher>>, event: &gdk::EventKey) -> glib
     }
 }
 
-fn build_theme_picker(state: &Rc<RefCell<Launcher>>, button: &MenuButton) {
+fn attach_escape_controller<W: IsA<gtk::Widget>>(widget: &W, state: &Rc<RefCell<Launcher>>) {
+    let controller = gtk::EventControllerKey::new(widget);
+    controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let state = state.clone();
+    controller.connect_key_pressed(move |_, keyval, _, _| {
+        if keyval == *gdk::keys::constants::Escape {
+            state.borrow().window.close();
+            true
+        } else {
+            false
+        }
+    });
+}
+
+fn build_theme_picker(state: &Rc<RefCell<Launcher>>, button: &MenuButton, search: &Entry) {
     let popover = gtk::Popover::new(Some(button));
     popover.set_widget_name("theme-menu");
+    popover.set_modal(false);
+    attach_escape_controller(button, state);
+    attach_escape_controller(&popover, state);
     let escape_state = state.clone();
     popover.connect_key_press_event(move |_, event| close_on_escape(&escape_state, event));
+    let focus_search = search.clone();
+    popover.connect_closed(move |_| focus_search.grab_focus());
     let menu = gtk::Box::new(Orientation::Vertical, 4);
     menu.set_widget_name("theme-menu-inner");
+    attach_escape_controller(&menu, state);
     let menu_escape_state = state.clone();
     menu.connect_key_press_event(move |_, event| close_on_escape(&menu_escape_state, event));
     let eyebrow = Label::new(Some("APPEARANCE"));
@@ -853,6 +1022,7 @@ fn build_theme_picker(state: &Rc<RefCell<Launcher>>, button: &MenuButton) {
         let row = Button::new();
         row.set_widget_name(theme.id);
         row.style_context().add_class("theme-row");
+        attach_escape_controller(&row, state);
         let inner = gtk::Box::new(Orientation::Horizontal, 10);
         let swatch = Label::new(None);
         swatch.set_widget_name(&format!("theme-swatch-{}", theme.id));
@@ -871,7 +1041,12 @@ fn build_theme_picker(state: &Rc<RefCell<Launcher>>, button: &MenuButton) {
         let row_escape_state = state.clone();
         row.connect_key_press_event(move |_, event| close_on_escape(&row_escape_state, event));
         let row_state = state.clone();
-        row.connect_clicked(move |_| apply_theme(&row_state, theme.id));
+        let row_popover = popover.clone();
+        let theme_id = theme.id;
+        row.connect_clicked(move |_| {
+            apply_theme(&row_state, theme_id);
+            row_popover.popdown();
+        });
         menu.pack_start(&row, false, false, 0);
         state.borrow_mut().theme_rows.push((row, mark.clone()));
     }
@@ -879,8 +1054,17 @@ fn build_theme_picker(state: &Rc<RefCell<Launcher>>, button: &MenuButton) {
     hint.set_xalign(0.0);
     hint.style_context().add_class("theme-hint");
     menu.pack_start(&hint, false, false, 0);
+    menu.set_can_focus(true);
     menu.show_all();
     popover.add(&menu);
+    popover.set_can_focus(true);
+    let focus_menu = menu.clone();
+    popover.connect_show(move |_| {
+        let menu = focus_menu.clone();
+        glib::idle_add_local_once(move || {
+            menu.grab_focus();
+        });
+    });
     button.set_popover(Some(&popover));
     let current = state.borrow().config.theme.clone();
     sync_theme_rows(state, &current);
@@ -1006,28 +1190,41 @@ fn render(state: &Rc<RefCell<Launcher>>, query: &str) {
             let container = gtk::Box::new(Orientation::Horizontal, 12);
             let image = gtk::Image::from_pixbuf(load_icon(&theme, &app.icon).as_ref());
             image.set_size_request(28, 28);
+            image.set_valign(gtk::Align::Center);
             container.pack_start(&image, false, false, 0);
             let labels = gtk::Box::new(Orientation::Horizontal, 8);
             labels.set_hexpand(true);
+            labels.set_valign(gtk::Align::Center);
             let name = Label::new(None);
             name.set_widget_name("app-name");
             name.set_markup(&name_markup(&app.name, indices));
             name.set_xalign(0.0);
+            name.set_valign(gtk::Align::Center);
             name.set_ellipsize(pango::EllipsizeMode::End);
             labels.pack_start(&name, false, false, 0);
             if launcher.config.show_descriptions && !app.comment.is_empty() {
                 let comment = Label::new(Some(&app.comment));
                 comment.set_widget_name("app-comment");
                 comment.set_xalign(0.0);
+                comment.set_valign(gtk::Align::Center);
                 comment.set_hexpand(true);
                 comment.set_ellipsize(pango::EllipsizeMode::End);
                 labels.pack_start(&comment, true, true, 0);
             }
-            let kind = Label::new(Some(if app.terminal { "Terminal" } else { "App" }));
-            kind.set_widget_name("app-kind");
-            kind.set_xalign(1.0);
             container.pack_start(&labels, true, true, 0);
-            container.pack_start(&kind, false, false, 0);
+            if !app.kind.is_empty() {
+                let kind = Label::new(Some(&app.kind));
+                kind.set_widget_name("app-kind");
+                kind.set_xalign(1.0);
+                kind.set_valign(gtk::Align::Center);
+                container.pack_start(&kind, false, false, 0);
+            } else if app.terminal {
+                let kind = Label::new(Some("Terminal"));
+                kind.set_widget_name("app-kind");
+                kind.set_xalign(1.0);
+                kind.set_valign(gtk::Align::Center);
+                container.pack_start(&kind, false, false, 0);
+            }
             row.add(&container);
             app_rows.push(row.clone());
             let click_state = state.clone();
@@ -1075,7 +1272,7 @@ fn build_ui(app: &gtk::Application) {
     window.set_title("nocturne launcher");
     window.set_widget_name("launcher");
     window.set_decorated(false);
-    window.set_default_size(720, 520);
+    window.set_default_size(720, 500);
     window.set_position(gtk::WindowPosition::Center);
     window.set_keep_above(true);
     window.set_skip_taskbar_hint(true);
@@ -1083,16 +1280,34 @@ fn build_ui(app: &gtk::Application) {
     window.set_type_hint(gdk::WindowTypeHint::Dialog);
     window.set_opacity(0.0);
 
+    let close_action = gio::SimpleAction::new("close", None);
+    let close_window = window.clone();
+    close_action.connect_activate(move |_, _| close_window.close());
+    window.add_action(&close_action);
+    app.set_accels_for_action("win.close", &["Escape"]);
+
     let header = gtk::Box::new(Orientation::Horizontal, 0);
-    header.set_margin_top(16);
-    header.set_margin_start(20);
-    header.set_margin_end(20);
-    header.set_margin_bottom(10);
+    header.set_size_request(-1, 68);
+    header.set_margin_start(24);
+    header.set_margin_end(24);
     let search = Entry::new();
     search.set_widget_name("search");
     search.set_hexpand(true);
-    search.set_placeholder_text(Some("Search for anything..."));
-    header.pack_start(&search, true, true, 0);
+    search.set_valign(gtk::Align::Center);
+    let placeholder = Label::new(Some("Search for anything..."));
+    placeholder.set_widget_name("search-placeholder");
+    placeholder.set_xalign(0.0);
+    placeholder.set_valign(gtk::Align::Center);
+    let search_overlay = Overlay::new();
+    search_overlay.set_hexpand(true);
+    search_overlay.add(&search);
+    search_overlay.add_overlay(&placeholder);
+    search_overlay.set_overlay_pass_through(&placeholder, true);
+    header.pack_start(&search_overlay, true, true, 0);
+    let placeholder_state = placeholder.clone();
+    search.connect_changed(move |entry| {
+        placeholder_state.set_visible(entry.text().is_empty());
+    });
 
     let list = ListBox::new();
     list.set_widget_name("app-list");
@@ -1105,26 +1320,31 @@ fn build_ui(app: &gtk::Application) {
 
     let footer = gtk::Box::new(Orientation::Horizontal, 10);
     footer.set_widget_name("footer");
+    footer.set_size_request(-1, 44);
     let footer_time = Label::new(Some(&current_time()));
     footer_time.set_widget_name("footer-time");
     footer_time.set_xalign(0.0);
     footer_time.set_hexpand(true);
+    footer_time.set_valign(gtk::Align::Center);
     footer.pack_start(&footer_time, true, true, 0);
 
     let refresh_button =
         Button::from_icon_name(Some("view-refresh-symbolic"), gtk::IconSize::Button);
     refresh_button.set_widget_name("icon-button");
+    refresh_button.set_valign(gtk::Align::Center);
     refresh_button.set_tooltip_text(Some("Refresh applications (Ctrl+R)"));
     footer.pack_start(&refresh_button, false, false, 0);
 
     let theme_button = MenuButton::new();
     theme_button.set_widget_name("theme-button");
+    theme_button.set_valign(gtk::Align::Center);
     theme_button.set_label(find_theme(&config.theme).title);
     theme_button.set_tooltip_text(Some("Theme (Ctrl+T)"));
     footer.pack_start(&theme_button, false, false, 0);
 
     let hint = Label::new(Some("Enter Open   Esc Close"));
     hint.set_widget_name("footer-hint");
+    hint.set_valign(gtk::Align::Center);
     footer.pack_start(&hint, false, false, 0);
 
     let divider = gtk::Separator::new(Orientation::Horizontal);
@@ -1177,7 +1397,10 @@ fn build_ui(app: &gtk::Application) {
     search.connect_key_press_event(move |_, event| on_key(&key_state, event));
     let refresh_state = state.clone();
     refresh_button.connect_clicked(move |_| refresh_apps(&refresh_state));
-    build_theme_picker(&state, &theme_button);
+    let theme_escape_state = state.clone();
+    theme_button
+        .connect_key_press_event(move |_, event| close_on_escape(&theme_escape_state, event));
+    build_theme_picker(&state, &theme_button, &search);
 
     render(&state, "");
     window.show_all();

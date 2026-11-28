@@ -5,7 +5,7 @@ edition = "2021"
 description = "A dark, fast GTK application launcher for instantWM"
 
 [dependencies]
-gtk = "0.18"
+gtk = { version = "0.18", features = ["v3_24"] }
 glib = "0.18"
 gdk = "0.18"
 serde = { version = "1", features = ["derive"] }
